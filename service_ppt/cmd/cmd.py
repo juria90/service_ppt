@@ -473,7 +473,7 @@ class InsertLyrics(Command):
 
 
 class FormatObj:
-    VAR_FORMAT_SEP: str = ":"  # Change it to semi-colon(';')
+    VAR_FORMAT_SEP: str = ";"
 
     def __init__(self, format: str = "", value: str = "") -> None:
         # self.fobj_type = self.__class__.__name__
@@ -485,9 +485,11 @@ class FormatObj:
 
     @staticmethod
     def build_format_pattern(varnames: str | list[str]) -> str:
+        # Semicolons work in Windows filenames. Keep colons for existing templates.
+        separator = f"[{FormatObj.VAR_FORMAT_SEP}:]"
         varname_pattern = ""
         if isinstance(varnames, str) and str:
-            varname_pattern = r"\{(" + re.escape(varnames) + r")(" + FormatObj.VAR_FORMAT_SEP + r"[^\}]+)?" + r"\}"
+            varname_pattern = r"\{(" + re.escape(varnames) + r")(" + separator + r"[^\}]+)?" + r"\}"
         else:
             try:
                 for var in varnames:
@@ -498,7 +500,7 @@ class FormatObj:
                 print(f"{varnames} is not iterable.")
 
             if varname_pattern:
-                varname_pattern = r"\{(" + varname_pattern + r")(" + FormatObj.VAR_FORMAT_SEP + r"[^\}]+)?" + r"\}"
+                varname_pattern = r"\{(" + varname_pattern + r")(" + separator + r"[^\}]+)?" + r"\}"
 
         return varname_pattern
 

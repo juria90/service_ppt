@@ -183,6 +183,10 @@ service_ppt/powerpoint_pptx.py - Cross-platform implementation using python-pptx
 The `.sdf` file contains the command instructions saved from each Command.<br>
 It is a JSON file format internally.
 
+For Windows filenames, separate a variable name from its format with a
+semicolon. For example, `{datetime;%Y-%m%d}.pptx` expands to `2026-0208.pptx`
+for February 8, 2026. Existing templates using `{datetime:%Y-%m%d}` still work.
+
 # Building an Executable
 
 To create a standalone executable, use PyInstaller (version 6.0.0 or higher for Python 3.12+ support).
