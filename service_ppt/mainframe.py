@@ -423,6 +423,9 @@ class Frame(wx.Frame):
         self.update_recent_file_shortcuts()
 
     def on_execute(self, _event: wx.CommandEvent) -> None:
+        # Flush the active editor on the GUI thread before the worker starts.
+        self.uimgr.check_modified()
+
         def bkgnd_handler(window: BkgndProgressDialog) -> None:
             self.uimgr.execute_commands(window, self.pconfig)
 
