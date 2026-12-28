@@ -265,7 +265,7 @@ class CommandUI(wx.EvtHandler):
 
         :returns: True if deactivation was successful
         """
-        if not self.TransferFromWindow():
+        if not self.commit_edits():
             return False
 
         self.pre_deactivate_ui()
@@ -311,6 +311,10 @@ class CommandUI(wx.EvtHandler):
         :returns: True if a stretch spacer should be added
         """
         return False
+
+    def commit_edits(self) -> bool:
+        """Copy the current control values into the command."""
+        return self.TransferFromWindow()
 
     def TransferFromWindow(self) -> bool:
         """Transfer data from the UI to the command object.
@@ -531,13 +535,27 @@ class PropertyGridUI(CommandUI):
         """
         pass
 
+    def commit_edits(self) -> bool:
+        """Flush text before a command switch or save can read the old property."""
+        if self.ui.IsEditorsValueModified():
+            # A successful change sends EVT_PG_CHANGED synchronously.
+            return self.ui.CommitChangesFromEditor()
+        return super().commit_edits()
+
     def post_activate_ui(self) -> None:
         """Bind property change events after UI activation."""
-        self.ui.Bind(wxpg.EVT_PG_CHANGED, self.on_property_changed, self.ui)
+        self.ui.Bind(wxpg.EVT_PG_CHANGED, self._on_grid_changed, self.ui)
 
     def pre_deactivate_ui(self) -> None:
         """Unbind property change events before UI deactivation."""
-        self.ui.Unbind(wxpg.EVT_PG_CHANGED, handler=self.on_property_changed)
+        self.ui.Unbind(wxpg.EVT_PG_CHANGED, handler=self._on_grid_changed)
+        # Another command can reuse this grid before the append timer fires.
+        self.timer.Stop()
+
+    def _on_grid_changed(self, event: wxpg.PropertyGridEvent) -> None:
+        """Save accepted changes, including those committed on focus loss."""
+        self.on_property_changed(event)
+        self.TransferFromWindow()
 
     def get_dynamic_label(self, _index: int) -> str:
         """Get the label for a dynamic property at the given index.
@@ -1253,7 +1271,7 @@ class DuplicateWithTextUI(PropertyGridUI):
             self.ui.GetPropertyValueAsString(self.REPEAT_RANGE),
         )
 
-        self.command.find_text = self.ui.GetPropertyValueAsString(self.FIND_TEXT)
+        self.command.find_text = self.set_modified(self.command.find_text, self.ui.GetPropertyValueAsString(self.FIND_TEXT))
         text = self.ui.GetPropertyValueAsString(self.REPLACE_TEXT)
         text = unescape_backslash(text)
         lines = re.split(r"(\n){2}", text)
@@ -1461,9 +1479,9 @@ class ExportSlidesUI(PropertyGridUI):
         self.SetPropertyValueString(self.IMAGE_TYPE, self.command.image_type)
         self.SetPropertyValueString(self.OUTPUT_DIR, self.command.out_dirname)
 
-        value = (self.command.flags | ExportFlag.CLEANUP_FILES) != 0
+        value = (self.command.flags & ExportFlag.CLEANUP_FILES) != 0
         self.ui.SetPropertyValue(self.CLEANUP_OUTPUT_DIR, value)
-        value = (self.command.flags | ExportFlag.TRANSPARENT) != 0
+        value = (self.command.flags & ExportFlag.TRANSPARENT) != 0
         self.ui.SetPropertyValue(self.TRANSPARENT_IMAGE, value)
         self.SetPropertyValueString(self.TRANSPARENT_COLOR, self.command.color)
 
@@ -1509,7 +1527,7 @@ class ExportShapesUI(PropertyGridUI):
         self.SetPropertyValueString(self.IMAGE_TYPE, self.command.image_type)
         self.SetPropertyValueString(self.OUTPUT_DIR, self.command.out_dirname)
 
-        value = (self.command.flags | ExportFlag.CLEANUP_FILES) != 0
+        value = (self.command.flags & ExportFlag.CLEANUP_FILES) != 0
         self.ui.SetPropertyValue(self.CLEANUP_OUTPUT_DIR, value)
 
         return True
@@ -1716,7 +1734,7 @@ class UIManager:
         :returns: True if the UI has been modified
         """
         if self.active_ui is not None:
-            self.active_ui.TransferFromWindow()
+            self.active_ui.commit_edits()
 
         return self.modified
 
@@ -1841,8 +1859,6 @@ class UIManager:
         :param monitor: Progress monitor object
         :param pconfig: Presentation configuration object
         """
-        self.check_modified()
-
         proc_list = [x.command for x in self.command_ui_list]
         cm = CommandManager()
         cm.lyric_manager.lyric_search_path = pconfig.lyric_search_path

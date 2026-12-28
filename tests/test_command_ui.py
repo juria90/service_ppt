@@ -1,9 +1,9 @@
 """Tests for command_ui module.
 
-This module contains unit tests for the UIManager class in command_ui,
-testing the open() method with sample service definition files.
+These tests cover loading service definitions and editing commands in the UI.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -12,7 +12,7 @@ import pytest
 if TYPE_CHECKING:
     import wx
 
-    from service_ppt.command_ui import UIManager
+    from service_ppt.command_ui import OpenFileUI, UIManager
 
 
 @pytest.fixture
@@ -136,3 +136,115 @@ class TestUIManagerOpen:
         # Test PopupMessage command data
         popup_ui = uimgr.command_ui_list[7]
         assert popup_ui.command.message == "Please check the slides before continue.", "Popup message mismatch"
+
+
+@pytest.fixture
+def settings_panel(wx_app: "wx.App") -> Iterator["wx.Panel"]:
+    """Host command editors in a hidden frame."""
+    import wx
+
+    frame = wx.Frame(None)
+    try:
+        panel = wx.Panel(frame, size=(640, 480))
+        panel.SetSizer(wx.BoxSizer(wx.VERTICAL))
+        yield panel
+    finally:
+        frame.Destroy()
+
+
+class TestPropertyGridEdits:
+    """Check edits made without pressing Enter in the property editor."""
+
+    @staticmethod
+    def edit_notes(uimgr: "UIManager", panel: "wx.Panel") -> "OpenFileUI":
+        from service_ppt.command_ui import OpenFileUI
+
+        ui = OpenFileUI(uimgr, "Open")
+        uimgr.activate(panel, ui)
+        assert ui.ui.SelectProperty(ui.ui.GetProperty(ui.NOTES_FILE), True)
+        ui.ui.GetEditorTextCtrl().SetValue("notes.txt")
+        return ui
+
+    def test_switch_commands_before_focus_changes(self, uimgr: "UIManager", settings_panel: "wx.Panel") -> None:
+        from service_ppt.command_ui import OpenFileUI
+
+        first = self.edit_notes(uimgr, settings_panel)
+        second = OpenFileUI(uimgr, "Second")
+        uimgr.activate(settings_panel, second)
+
+        assert first.command.notes_filename == "notes.txt"
+        assert uimgr.get_modified()
+        assert second.ui is first.ui
+        assert second.ui.GetPropertyValueAsString(second.NOTES_FILE) == ""
+        uimgr.activate(settings_panel, first)
+        assert first.ui.GetPropertyValueAsString(first.NOTES_FILE) == "notes.txt"
+
+    def test_grid_focus_loss_updates_active_command(self, uimgr: "UIManager", settings_panel: "wx.Panel") -> None:
+        import wx
+
+        ui = self.edit_notes(uimgr, settings_panel)
+        grid = ui.ui
+        # Exercise the native focus handlers without moving desktop focus.
+        for event_type, other in ((wx.wxEVT_SET_FOCUS, None), (wx.wxEVT_KILL_FOCUS, settings_panel)):
+            event = wx.FocusEvent(event_type, grid.GetId())
+            event.SetEventObject(grid)
+            event.SetWindow(other)
+            grid.GetEventHandler().ProcessEvent(event)
+
+        assert ui.command.notes_filename == "notes.txt"
+        assert uimgr.get_modified()
+
+    def test_save_with_editor_still_active(self, uimgr: "UIManager", settings_panel: "wx.Panel", tmp_path: Path) -> None:
+        from service_ppt.command_ui import UIManager
+
+        ui = self.edit_notes(uimgr, settings_panel)
+        uimgr.command_ui_list.append(ui)
+        path = str(tmp_path / "edited.sdf")
+        uimgr.save(path, {})
+
+        loaded = UIManager()
+        loaded.open(path, {})
+        assert loaded.command_ui_list[0].command.notes_filename == "notes.txt"
+
+    def test_find_text_marks_document_modified(self, uimgr: "UIManager", settings_panel: "wx.Panel") -> None:
+        from service_ppt.command_ui import DuplicateWithTextUI
+
+        ui = DuplicateWithTextUI(uimgr, "Replace")
+        uimgr.activate(settings_panel, ui)
+        assert not uimgr.check_modified()
+        assert ui.ui.SelectProperty(ui.ui.GetProperty(ui.FIND_TEXT), True)
+        ui.ui.GetEditorTextCtrl().SetValue("placeholder")
+        assert uimgr.check_modified()
+        assert ui.command.find_text == "placeholder"
+
+    def test_dynamic_row_timer_does_not_follow_shared_grid(self, uimgr: "UIManager", settings_panel: "wx.Panel") -> None:
+        from service_ppt.command_ui import InsertSlidesUI
+
+        first = InsertSlidesUI(uimgr, "Insert")
+        uimgr.activate(settings_panel, first)
+        grid = first.ui
+        assert grid.SelectProperty(grid.GetProperty(first.get_dynamic_label(0)), True)
+        grid.GetEditorTextCtrl().SetValue("deck.pptx")
+        grid.CommitChangesFromEditor()
+        assert first.timer.IsRunning()
+
+        uimgr.activate(settings_panel, InsertSlidesUI(uimgr, "Other"))
+        assert first.command.filelist == ["deck.pptx"]
+        assert not first.timer.IsRunning()
+
+    def test_editing_export_range_preserves_cleanup_choice(self, uimgr: "UIManager", settings_panel: "wx.Panel") -> None:
+        from service_ppt.cmd.cmd import ExportFlag
+        from service_ppt.command_ui import ExportShapesUI, ExportSlidesUI
+
+        for ui, flags in (
+            (ExportSlidesUI(uimgr, "Slides"), ExportFlag.TRANSPARENT),
+            (ExportSlidesUI(uimgr, "Opaque"), ExportFlag.CLEANUP_FILES),
+            (ExportShapesUI(uimgr, "Shapes"), ExportFlag.NONE),
+        ):
+            ui.command.flags = flags
+            uimgr.activate(settings_panel, ui)
+            assert ui.ui.SelectProperty(ui.ui.GetProperty(ui.SLIDE_RANGE), True)
+            ui.ui.GetEditorTextCtrl().SetValue("1")
+            ui.ui.CommitChangesFromEditor()
+            assert ui.command.slide_range == "1"
+            assert ui.command.flags == flags
